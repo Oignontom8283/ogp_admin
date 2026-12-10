@@ -45,7 +45,8 @@ with two files:
 { "format": 1, "data": { "ogp_core.rank": "owner" } }
 ```
 
-Start the server: you have every permission, and the rest is done from the window.
+Start the server: you have every permission, and the rest is done from the window. The second file is read at start and moved into
+the database (it is kept in `garrysmod/data/ogp/players/imported/`).
 
 ## Ranks
 
