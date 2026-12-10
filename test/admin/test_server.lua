@@ -141,4 +141,35 @@ return function(T, Mock, root, coreRoot)
         T.truthy(client.env.OGP.Admin.state.can.ranks)
         T.truthy(A.act(world, client, "rank.create", { id = "mod" }).ok)
     end)
+
+    T.test("the database: shown with its permission, moved by a button; a password is never sent nor logged", function()
+        local world, server, env = A.server()
+        local client = A.join(world, server, "alice", { permissions = { "ogp_admin.open", "ogp_core.config" } })
+        T.eq(client.env.OGP.Admin.state.database, nil, "not without ogp_core.database")
+        T.contains(A.act(world, client, "database.switch", { driver = "mysql" }).message, "ogp_core.database")
+
+        local admin = A.join(world, server, "bob", { permissions = { "ogp_admin.open", "ogp_core.config", "ogp_core.database" } })
+        T.eq(admin.env.OGP.Admin.state.database.driver, "sqlite")
+        local r = A.act(world, admin, "database.switch", { driver = "sqlite" })
+        T.falsy(r.ok)
+        T.contains(r.message, "already uses")
+        r = A.act(world, admin, "database.switch", { driver = "mysql" })
+        T.falsy(r.ok, "no mysqloo here")
+        T.contains(r.message, "mysqloo")
+
+        server:ClearOutput()
+        T.truthy(A.act(world, admin, "config.set", { file = "ogp_core/database", key = "password", value = "hunter2" }).ok)
+        T.eq(env.OGP.DB.Config.password, "hunter2")
+        local entry
+        for _, file in ipairs(admin.env.OGP.Admin.state.configs) do
+            if file.name == "ogp_core/database" then
+                for _, e in ipairs(file.entries) do if e.key == "password" then entry = e end end
+            end
+        end
+        T.eq(entry.secret, true)
+        T.eq(entry.value, nil)
+        T.eq(entry.shown, "(hidden)")
+        T.falsy(string.find(server:Text(), "hunter2", 1, true), "not in the log")
+        T.contains(server:Text(), "password = (hidden)")
+    end)
 end

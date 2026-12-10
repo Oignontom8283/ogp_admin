@@ -7,6 +7,7 @@
 --
 -- Other addons add actions of their own (their window part is theirs, see cl_admin.lua):
 --   OGP.Admin.AddAction("my_addon.reset", { permission = "my_addon.manage", run = function(ply, args) return true end })
+--       (optional: log = function(args) return "what the log says" end, when an argument must not be written in it)
 --   OGP.Admin.AddState("my_addon", function(ply) return { ... } end)   -- sent with the state, to who may open the window
 
 local Admin = OGP.Admin
@@ -39,7 +40,7 @@ local function configState()
         local entries = {}
         for _, e in ipairs(cfg.List()) do
             entries[#entries + 1] = { key = e.key, value = e.value, shown = e.shown, default = e.defaultShown, description = e.description,
-                section = e.section, type = e.type, min = e.min, max = e.max, enum = e.enum, integer = e.integer }
+                section = e.section, type = e.type, min = e.min, max = e.max, enum = e.enum, integer = e.integer, secret = e.secret }
         end
         files[#files + 1] = { name = name, entries = entries }
     end
@@ -70,6 +71,7 @@ function Admin.State(ply)
         ranks = Permissions.Has(ply, "ogp_core.ranks"),
         config = Permissions.Has(ply, "ogp_core.config"),
         jobs = Permissions.Has(ply, "ogp_core.jobs"),
+        database = OGP.DB ~= nil and Permissions.Has(ply, "ogp_core.database"),
     }
     local state = { open = Admin.MayOpen(ply), can = can }
     if not state.open then return state end
@@ -78,6 +80,7 @@ function Admin.State(ply)
     state.players = playersState()
     state.configs = can.config and configState() or {}
     state.jobs = jobsState()
+    state.database = can.database and { driver = OGP.DB.Driver() } or nil
     state.extra = {}
     for name, fn in pairs(Admin._states) do
         local ok, value = pcall(fn, ply)
@@ -132,7 +135,7 @@ local function onPlayer(fn)
     end
 end
 
-local RANKS, CONFIG, JOBS = "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs"
+local RANKS, CONFIG, JOBS, DATABASE = "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs", "ogp_core.database"
 local function str(v) return type(v) == "string" and v or nil end
 
 Admin.AddAction("rank.create", { permission = RANKS, run = function(_, a) return Ranks.Create(str(a.id), { name = str(a.name) ~= "" and a.name or nil }) end })
@@ -153,13 +156,25 @@ Admin.AddAction("player.grant", { permission = RANKS, run = onPlayer(function(pl
 Admin.AddAction("player.refuse", { permission = RANKS, run = onPlayer(function(player, a) return Permissions.Refuse(player, str(a.permission)) end) })
 Admin.AddAction("player.unset", { permission = RANKS, run = onPlayer(function(player, a) return Permissions.Unset(player, str(a.permission)) end) })
 
+local function isSecret(file, key)
+    local cfg = OGP.Config.Get(str(file) or "")
+    for _, s in ipairs(cfg and cfg.List() or {}) do
+        if s.key == key then return s.secret == true end
+    end
+    return false
+end
+
 Admin.AddAction("config.set", { permission = CONFIG, run = function(_, a)
     local cfg = OGP.Config.Get(str(a.file) or "")
     if not cfg then return false, "no configuration file '" .. tostring(a.file) .. "'" end
     local ok, done, why = pcall(cfg.SetFromText, str(a.key), tostring(a.value))
     if not ok then return false, "no setting '" .. tostring(a.key) .. "'" end
     return done, why
+end, log = function(a) -- a password never reaches the log
+    if isSecret(a.file, a.key) then return tostring(a.file) .. " " .. tostring(a.key) .. " = (hidden)" end
 end })
+
+Admin.AddAction("database.switch", { permission = DATABASE, run = function(_, a) return OGP.DB.Switch(str(a.driver)) end })
 
 Admin.AddAction("job.create", { permission = JOBS, run = function(_, a) return Jobs.Create(str(a.id), type(a.def) == "table" and a.def or {}) end })
 Admin.AddAction("job.set", { permission = JOBS, run = function(_, a)
@@ -188,7 +203,9 @@ function Admin.Run(ply, name, args)
         return false, "the action failed"
     end
     if result then
-        OGP.Log.Info("%s: %s %s", IsValid(ply) and ply:Nick() or "console", name, util.TableToJSON(args or {}))
+        -- an action can say what is logged of its arguments (action.log(args) -> text, nil for all of them)
+        local text = action.log and action.log(type(args) == "table" and args or {}) or util.TableToJSON(args or {})
+        OGP.Log.Info("%s: %s %s", IsValid(ply) and ply:Nick() or "console", name, text)
         return true
     end
     return false, why or "refused"

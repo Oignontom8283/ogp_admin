@@ -146,6 +146,13 @@ local function settingRow(ui, file, e)
     if e.type == "boolean" then
         local s = ui.State({ v = e.value == true })
         control = ui.Checkbox{ "", bind = s.v, on_change = function(v) submit(v and "true" or "false") end }
+    elseif e.secret then -- a password: never shown; typing a new one replaces it
+        local s = ui.State({ v = "" })
+        control = ui.HBox{ gap = 6, grow = 1,
+            ui.Label{ e.shown or "", color = "textMuted", size = { 80, 24 } },
+            ui.Input{ bind = s.v, grow = 1, on_submit = function(t) if t ~= "" then submit(t) end end },
+            ui.Button{ "Set", on_click = function() if s.v:Get() ~= "" then submit(s.v:Get()) end end },
+        }
     elseif e.enum then
         local s = ui.State({ v = e.value })
         control = ui.Select{ bind = s.v, options = e.enum, grow = 1, on_change = function(v) submit(v) end }
@@ -162,9 +169,22 @@ local function settingRow(ui, file, e)
     }
 end
 
+-- The database: which one the server uses, and a button to move everything to the other (OGP.DB.Switch).
+local function databaseSection(ui, db)
+    local other = db.driver == "mysql" and "sqlite" or "mysql"
+    local names = { sqlite = "SQLite (the game's sv.db)", mysql = "MySQL" }
+    return ui.Collapsible{ "Database", ui.VBox{ gap = 6, padding = 4,
+        ui.Label{ "In use: " .. (names[db.driver] or tostring(db.driver)) },
+        ui.Label{ "Moving copies every table to the other database, then uses it; the other side is never emptied. The server waits"
+            .. " until it is done. Set the MySQL settings in ogp_core/database first.", color = "textMuted" },
+        ui.Button{ "Move everything to " .. names[other], on_click = function() act("database.switch", { driver = other }) end },
+    } }
+end
+
 function Admin.SettingsTab(ui, state)
-    if not state.can.config then return { ui.Label{ "You need the permission ogp_core.config." } } end
+    if not state.can.config and not state.database then return { ui.Label{ "You need the permission ogp_core.config." } } end
     local out = {}
+    if state.database then out[#out + 1] = databaseSection(ui, state.database) end
     for _, file in ipairs(state.configs or {}) do
         local rows = {}
         for _, e in ipairs(file.entries) do rows[#rows + 1] = settingRow(ui, file.name, e) end
