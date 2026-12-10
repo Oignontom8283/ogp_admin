@@ -7,10 +7,26 @@ The administration of an OGP server, in game. It is a window of the context menu
 | Ranks | Create, rename and delete ranks; set what a rank inherits, its immunity and its permissions |
 | Players | Give a connected player a rank, or permissions of their own |
 | Permissions | Every permission the addons of the server know, with what it is for |
-| Settings | The configuration files of every addon, setting by setting |
+| Settings | The configuration files of every addon, setting by setting, and the database |
 | Jobs | Create, change and delete jobs |
 
 Every change is made by the server, which checks the permission it needs first. A change shows at once in every open window.
+
+## Database
+
+OGP keeps the data of players (and later the logs) in a database: the game's SQLite (`sv.db`) by default, or MySQL.
+
+To use MySQL:
+
+1. Put the module **mysqloo** in `garrysmod/lua/bin/` (github.com/FredyH/MySQLOO, Releases). If it is missing, the server log
+   names the exact file this server needs (it depends on Windows or Linux, 32 or 64 bits).
+2. In the Settings tab, fill in `ogp_core/database`: host, port, database, user, password. The password is never shown again,
+   nor written in the log.
+3. In the Database section, press **Move everything to MySQL**. Everything is copied, then the server uses MySQL, without a
+   restart; it starts on it from then on.
+
+**Move everything to SQLite** goes back the same way. Neither side is ever emptied: a MySQL database shared by several servers
+keeps the data of the others.
 
 ## Installation
 
@@ -27,6 +43,7 @@ Clients download what they need from the server.
 | `ogp_core.ranks` | Changes in the Ranks and Players tabs |
 | `ogp_core.config` | Changes in the Settings tab |
 | `ogp_core.jobs` | Changes in the Jobs tab |
+| `ogp_core.database` | The Database section of the Settings tab |
 
 A player can only change the rank or permissions of a player whose immunity is not higher than their own.
 

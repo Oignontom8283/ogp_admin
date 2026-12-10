@@ -1,6 +1,6 @@
 return function(T, Mock, root, coreRoot)
     local A = require("setup")(Mock, root, coreRoot)
-    local ALL = { "ogp_admin.open", "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs" }
+    local ALL = { "ogp_admin.open", "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs", "ogp_core.database" }
 
     local function texts(panel, out)
         out = out or {}
@@ -47,6 +47,12 @@ return function(T, Mock, root, coreRoot)
             T.truthy(#nodes > 0, name)
             local panel = ui.Mount(ui.VBox{ nodes })
             T.truthy(panel, name)
+            if name == "SettingsTab" then
+                local shown = table.concat(texts(panel), "|")
+                T.contains(shown, "In use: SQLite (the game's sv.db)")
+                T.contains(shown, "Move everything to MySQL")
+                T.contains(shown, "(not set)", "the password says whether it is set, never what it is")
+            end
         end
         T.falsy(string.find(client:Text(), "rror", 1, true), client:Text())
     end)
