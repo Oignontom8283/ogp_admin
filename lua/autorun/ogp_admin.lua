@@ -1,7 +1,7 @@
 -- OGP Admin loader.
 --
 -- The administration of an OGP server, in game: ranks and permissions, the players' ranks, the configuration files of every addon,
--- and the jobs. It is a window of the context menu (C), there only for players who have the permission ogp_admin.open. Install it on
+-- and the jobs. It is a window that F2 opens and closes, only for players who have the permission ogp_admin.open. Install it on
 -- the server only: clients download what they need.
 
 if SERVER then AddCSLuaFile() end
@@ -12,7 +12,7 @@ local function start()
         id = "ogp_admin",
         name = "OGP Admin",
         description = "The administration of the server in game: ranks, permissions, players, configuration and jobs.",
-        version = "0.1.0",
+        version = "0.3.0",
         requires = { ogp_core = ">=0.16", ogp_ui = ">=0.1" },
     })
 

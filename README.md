@@ -1,6 +1,6 @@
 # OGP Admin
 
-The administration of an OGP server, in game. It is a window of the context menu (hold C), with five tabs:
+The administration of an OGP server, in game. It is a window that F2 opens and closes, with five tabs:
 
 | Tab | What it does |
 |---|---|
@@ -39,7 +39,7 @@ Clients download what they need from the server.
 
 | Permission | What it gives |
 |---|---|
-| `ogp_admin.open` | The window. Without it, the icon is not there. |
+| `ogp_admin.open` | The window. Without it, F2 does not open it. |
 | `ogp_core.ranks` | Changes in the Ranks and Players tabs |
 | `ogp_core.config` | Changes in the Settings tab |
 | `ogp_core.jobs` | Changes in the Jobs tab |

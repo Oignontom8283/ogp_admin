@@ -16,6 +16,7 @@ local Permissions, Ranks, Jobs = OGP.Permissions, OGP.Ranks, OGP.Jobs
 util.AddNetworkString("ogp_admin_state")   -- client asks / server sends the state (JSON)
 util.AddNetworkString("ogp_admin_action")  -- client: an action (JSON { action, args })
 util.AddNetworkString("ogp_admin_result")  -- server: the outcome of an action (JSON { ok, message })
+util.AddNetworkString("ogp_admin_toggle")  -- server: F2 was pressed, open or close the window
 
 Permissions.Register("ogp_admin.open", { description = "Open the administration window" })
 
@@ -103,6 +104,16 @@ function Admin.Broadcast()
 end
 
 net.Receive("ogp_admin_state", function(_, ply) Admin.SendState(ply) end)
+
+-- F2 (the game's gm_showteam, which calls the hook ShowTeam on the server) opens or closes the window, for a player who may open
+-- it: the state first, so the window is there and up to date. For the others, F2 does what it did.
+hook.Add("ShowTeam", "OGP.Admin", function(ply)
+    if not IsValid(ply) or not Admin.MayOpen(ply) then return end
+    Admin.SendState(ply)
+    net.Start("ogp_admin_toggle")
+    net.Send(ply)
+    return true
+end)
 
 -- What changes the state, from anywhere, reaches the open windows (once per tick).
 local pending = false
