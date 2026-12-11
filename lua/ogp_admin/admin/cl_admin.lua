@@ -1,4 +1,4 @@
--- The administration window (context menu, C). It shows what the server sends (OGP.Admin.State) and asks the server for every change.
+-- The administration window (F2). It shows what the server sends (OGP.Admin.State) and asks the server for every change.
 -- Other addons add a tab of their own:
 --   OGP.Admin.AddTab("my_addon", { title = "My addon", build = function(ui, state, act) return { ui.Label{ "..." } } end })
 -- `state` is the last state the server sent (state.extra.<name> holds what OGP.Admin.AddState gave), act(action, args) asks the server.
@@ -266,7 +266,7 @@ function Admin.Build()
         local def = Admin._tabs[id]
         tabs[#tabs + 1] = ui.Tab{ def.title or id, list(def.build) }
     end
-    window = ui.Window{ id = "ogp_admin.main", title = "Administration", size = { 820, 600 }, icon = "icon64/tool.png", icon_title = "Admin",
+    window = ui.Window{ id = "ogp_admin.main", title = "Administration", size = { 820, 600 },
         ui.Tabs{ tabs },
     }
     return window
@@ -288,6 +288,11 @@ net.Receive("ogp_admin_state", function()
     end
     if rev then rev.n:Set(rev.n:Get() + 1) end
     hook.Run("OGP.Admin.StateUpdated", data)
+end)
+
+-- F2: the server sent the state just before, so the window exists if the player may open it.
+net.Receive("ogp_admin_toggle", function()
+    if window then window:Toggle() end
 end)
 
 net.Receive("ogp_admin_result", function()
