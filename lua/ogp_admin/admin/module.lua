@@ -1,5 +1,10 @@
--- Files of the "admin" module, in load order (sh_ shared, sv_ server, cl_ client).
 return {
     "sv_admin.lua",
+    "sv_actions.lua",
+    "sv_queries.lua",
     "cl_admin.lua",
+    "cl_parts.lua",
+    "cl_sections.lua",
+    "cl_players.lua",
+    "cl_classic.lua",
 }

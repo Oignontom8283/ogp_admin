@@ -29,19 +29,24 @@ return function(Mock, root, coreRoot)
         return client, ply, server.env.OGP.Players.GetByEntity(ply)
     end
 
-    -- An action sent the way the window sends it; returns the answer of the server.
+    -- An action sent the way the window sends it; returns the answer of the server { ok, message, lines }.
     function A.act(world, client, action, args)
         local got
-        local receivers = client.receivers
-        local previous = receivers["ogp_admin_result"]
-        receivers["ogp_admin_result"] = function(len)
-            got = client.env.util.JSONToTable(client.env.net.ReadString())
-        end
-        client.env.OGP.Admin.Act(action, args)
+        client.env.OGP.Admin.Act(action, args, function(r) got = r end)
         world:Flush()
-        receivers["ogp_admin_result"] = previous
         return got
     end
+
+    -- A question asked the way the window asks it; returns { ok, data | message }.
+    function A.query(world, client, name, args)
+        local got
+        client.env.OGP.Admin.Query(name, args, function(r) got = r end)
+        world:Flush()
+        return got
+    end
+
+    -- A command of OGP run from the window: the result of the action.
+    function A.run(world, client, line) return A.act(world, client, "command.run", { line = line }) end
 
     return A
 end
