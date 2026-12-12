@@ -1,112 +1,88 @@
--- The server side of the administration. The window only shows and asks; every change goes through the functions of OGP, here, after
--- the permission it needs is checked:
---   ranks and the players' ranks and permissions   ogp_core.ranks (and the immunity of the player acted on)
---   configuration files                            ogp_core.config
---   jobs                                           ogp_core.jobs
--- Seeing the window at all needs ogp_admin.open.
+-- The server side of the administration: what the window may ask and do, and how it is told that something changed.
 --
--- Other addons add actions of their own (their window part is theirs, see cl_admin.lua):
+-- The window never gets a copy of the server's state. It asks, a page at a time:
+--   OGP.Admin.AddQuery("my_addon.things", { permission = "my_addon.view", run = function(ply, args, reply) return { rows = {...}, total = n } end })
+--       `run` answers by returning the value, or later by calling reply(value) (a database query); reply(false, "why") refuses.
 --   OGP.Admin.AddAction("my_addon.reset", { permission = "my_addon.manage", run = function(ply, args) return true end })
---       (optional: log = function(args) return "what the log says" end, when an argument must not be written in it)
---   OGP.Admin.AddState("my_addon", function(ply) return { ... } end)   -- sent with the state, to who may open the window
+--       (optional: log = function(args) return "what the log says" end, when an argument must not be written in it;
+--        async = true: run(ply, args, done) and done(ok, why, extra) says the outcome when it is known)
+--   OGP.Admin.Changed("my_addon.things")      tell the open windows that this changed: each shows it again if it displays it
+--   OGP.Admin.AddCapability("my_addon", "my_addon.view")   a word the window can ask (OGP.Admin.state.can.my_addon)
+--
+-- Every action is logged (category admin.action, with who and what), and so is every command run from the window (admin.command).
+-- Seeing the window at all needs ogp_admin.open; each query and action has its own permission on top.
 
 local Admin = OGP.Admin
-local Permissions, Ranks, Jobs = OGP.Permissions, OGP.Ranks, OGP.Jobs
+local Permissions, Log = OGP.Permissions, OGP.Log
 
-util.AddNetworkString("ogp_admin_state")   -- client asks / server sends the state (JSON)
-util.AddNetworkString("ogp_admin_action")  -- client: an action (JSON { action, args })
-util.AddNetworkString("ogp_admin_result")  -- server: the outcome of an action (JSON { ok, message })
+util.AddNetworkString("ogp_admin_state")   -- server: what this player may do { open, can }
+util.AddNetworkString("ogp_admin_query")   -- client: a question (JSON { id, name, args })
+util.AddNetworkString("ogp_admin_answer")  -- server: the answer (JSON { id, ok, data | message })
+util.AddNetworkString("ogp_admin_changed") -- server: what changed (JSON list of topics)
+util.AddNetworkString("ogp_admin_action")  -- client: an action (JSON { id, action, args })
+util.AddNetworkString("ogp_admin_result")  -- server: the outcome of an action (JSON { id, ok, message, lines })
 util.AddNetworkString("ogp_admin_toggle")  -- server: F2 was pressed, open or close the window
 
 Permissions.Register("ogp_admin.open", { description = "Open the administration window" })
+Log.Category("admin.action", { description = "Something was done from the administration window (who, what)", enabled = true })
 
 Admin._actions = Admin._actions or {}
-Admin._states = Admin._states or {}
+Admin._queries = Admin._queries or {}
+Admin._capabilities = Admin._capabilities or {}
 
 function Admin.AddAction(name, def)
     if type(name) ~= "string" or type(def) ~= "table" or type(def.run) ~= "function" then error("OGP.Admin.AddAction: give a name and { permission, run }", 2) end
     Admin._actions[name] = def
 end
 
-function Admin.AddState(name, fn) Admin._states[name] = fn end
+function Admin.AddQuery(name, def)
+    if type(name) ~= "string" or type(def) ~= "table" or type(def.run) ~= "function" then error("OGP.Admin.AddQuery: give a name and { permission, run }", 2) end
+    Admin._queries[name] = def
+end
+
+function Admin.AddCapability(name, permission) Admin._capabilities[name] = permission end
 
 function Admin.MayOpen(ply) return Permissions.Has(ply, "ogp_admin.open") end
 
--- State ------------------------------------------------------------------------------------------------------------------------
+-- What the window may offer this player --------------------------------------------------------------------------------------------
 
-local function configState()
-    local files = {}
-    for _, name in ipairs(OGP.Config.List()) do
-        local cfg = OGP.Config.Get(name)
-        local entries = {}
-        for _, e in ipairs(cfg.List()) do
-            entries[#entries + 1] = { key = e.key, value = e.value, shown = e.shown, default = e.defaultShown, description = e.description,
-                section = e.section, type = e.type, min = e.min, max = e.max, enum = e.enum, integer = e.integer, secret = e.secret }
-        end
-        files[#files + 1] = { name = name, entries = entries }
-    end
-    return files
-end
+for name, permission in pairs({
+    ranks = "ogp_core.ranks", config = "ogp_core.config", jobs = "ogp_core.jobs", database = "ogp_core.database",
+    logs = "ogp_core.logs", world = "ogp_core.world", rules = "ogp_core.rules", server = "ogp_core.server", economy = "ogp_core.economy",
+    players = "ogp_core.players", assign = "ogp_core.jobs.assign", tickets = "ogp_core.tickets", spam = "ogp_core.spam",
+    moderation = "ogp_core.mod.view", kick = "ogp_core.mod.kick", ban = "ogp_core.mod.ban", unban = "ogp_core.mod.unban",
+    warn = "ogp_core.mod.warn", mute = "ogp_core.mod.mute", announce = "ogp_core.announce",
+}) do Admin.AddCapability(name, permission) end
 
-local function jobsState()
-    local list = {}
-    for _, def in ipairs(Jobs.GetAll()) do
-        local copy = table.Copy and table.Copy(def) or util.JSONToTable(util.TableToJSON(def))
-        copy.fromData = Jobs.IsFromData(def.id)
-        list[#list + 1] = copy
-    end
-    return list
-end
-
-local function playersState()
-    local list = {}
-    for _, player in ipairs(OGP.Players.GetAll()) do
-        list[#list + 1] = { id = player.id, name = player:GetName(), rank = Permissions.GetRank(player), own = Permissions.GetOwn(player) }
-    end
-    table.sort(list, function(a, b) return a.name < b.name end)
-    return list
-end
-
-function Admin.State(ply)
-    local can = {
-        ranks = Permissions.Has(ply, "ogp_core.ranks"),
-        config = Permissions.Has(ply, "ogp_core.config"),
-        jobs = Permissions.Has(ply, "ogp_core.jobs"),
-        database = OGP.DB ~= nil and Permissions.Has(ply, "ogp_core.database"),
-    }
-    local state = { open = Admin.MayOpen(ply), can = can }
-    if not state.open then return state end
-    state.ranks = Ranks.GetAll()
-    state.permissions = Permissions.List()
-    state.players = playersState()
-    state.configs = can.config and configState() or {}
-    state.jobs = jobsState()
-    state.database = can.database and { driver = OGP.DB.Driver() } or nil
-    state.extra = {}
-    for name, fn in pairs(Admin._states) do
-        local ok, value = pcall(fn, ply)
-        if ok then state.extra[name] = value else OGP.Log.Error("admin state '%s' failed: %s", name, tostring(value)) end
+function Admin.Access(ply)
+    local state = { open = Admin.MayOpen(ply), can = {} }
+    if state.open then
+        for name, permission in pairs(Admin._capabilities) do state.can[name] = Permissions.Has(ply, permission) end
     end
     return state
 end
 
+local sent = setmetatable({}, { __mode = "k" }) -- player -> the JSON last sent
+
 function Admin.SendState(ply)
+    local json = util.TableToJSON(Admin.Access(ply))
+    sent[ply] = json
     net.Start("ogp_admin_state")
-    net.WriteString(util.TableToJSON(Admin.State(ply)))
+    net.WriteString(json)
     net.Send(ply)
 end
 
--- Sends the state again to everyone who may open the window (after a change, so that every open window follows).
-function Admin.Broadcast()
+-- After a change of ranks or permissions: those whose access changed are told, the others are not disturbed.
+local function refreshAccess()
     for _, ply in ipairs(player.GetAll()) do
-        if Admin.MayOpen(ply) then Admin.SendState(ply) end
+        if IsValid(ply) and OGP.Net.IsReady(ply) and util.TableToJSON(Admin.Access(ply)) ~= sent[ply] then Admin.SendState(ply) end
     end
 end
 
-net.Receive("ogp_admin_state", function(_, ply) Admin.SendState(ply) end)
+OGP.Net.OnReady("ogp_admin.state", function(ply) Admin.SendState(ply) end)
 
 -- F2 (the game's gm_showteam, which calls the hook ShowTeam on the server) opens or closes the window, for a player who may open
--- it: the state first, so the window is there and up to date. For the others, F2 does what it did.
+-- it. For the others, F2 does what it did.
 hook.Add("ShowTeam", "OGP.Admin", function(ply)
     if not IsValid(ply) or not Admin.MayOpen(ply) then return end
     Admin.SendState(ply)
@@ -115,125 +91,153 @@ hook.Add("ShowTeam", "OGP.Admin", function(ply)
     return true
 end)
 
--- What changes the state, from anywhere, reaches the open windows (once per tick).
-local pending = false
-local function soon()
-    if pending then return end
-    pending = true
-    timer.Simple(0, function()
-        pending = false
-        Admin.Broadcast()
+-- Changes ---------------------------------------------------------------------------------------------------------------------------
+
+local changed, soon = {}, false
+
+function Admin.Changed(topic)
+    changed[topic] = true
+    if soon then return end
+    soon = true
+    timer.Simple(0.2, function()
+        soon = false
+        local topics = {}
+        for t in pairs(changed) do topics[#topics + 1] = t end
+        changed = {}
+        table.sort(topics)
+        local json = util.TableToJSON(topics)
+        for _, ply in ipairs(player.GetAll()) do
+            if IsValid(ply) and OGP.Net.IsReady(ply) and Admin.MayOpen(ply) then
+                net.Start("ogp_admin_changed")
+                net.WriteString(json)
+                net.Send(ply)
+            end
+        end
     end)
 end
-for _, name in ipairs({ "OGP.RanksChanged", "OGP.RankChanged", "OGP.JobEdited", "OGP.ConfigChanged" }) do
-    hook.Add(name, "OGP.Admin", soon)
+
+-- Which event tells which topic: what the sections display is asked again when its topic is told.
+for hookName, topics in pairs({
+    ["OGP.RanksChanged"] = { "ranks", "players" }, ["OGP.RankChanged"] = { "ranks", "players" }, ["OGP.OwnPermissionsChanged"] = { "players" },
+    ["OGP.JobEdited"] = { "jobs" }, ["OGP.ConfigChanged"] = { "config", "rules" }, ["OGP.RulesChanged"] = { "rules" },
+    ["PlayerInitialSpawn"] = { "players" }, ["PlayerDisconnected"] = { "players" },
+    ["OGP.Banned"] = { "moderation", "players" }, ["OGP.Unbanned"] = { "moderation", "players" }, ["OGP.Warned"] = { "moderation", "players" },
+    ["OGP.Kicked"] = { "moderation" }, ["OGP.TicketOpened"] = { "tickets" }, ["OGP.TicketReplied"] = { "tickets" }, ["OGP.TicketClosed"] = { "tickets" },
+}) do
+    hook.Add(hookName, "OGP.Admin.Changed", function()
+        for _, topic in ipairs(topics) do Admin.Changed(topic) end
+        if hookName == "OGP.RanksChanged" or hookName == "OGP.RankChanged" or hookName == "OGP.OwnPermissionsChanged" then
+            timer.Simple(0, refreshAccess)
+        end
+    end)
 end
 
--- Actions -------------------------------------------------------------------------------------------------------------------
+-- A player who joins, or whose rank changes, learns at once whether the window is theirs.
+hook.Add("OGP.RankChanged", "OGP.Admin.Access", function(player)
+    if player:IsOnline() then Admin.SendState(player:GetEntity()) end
+end)
 
-local function target(ply, id)
-    local player = type(id) == "string" and OGP.Players.Get(id)
-    if not player then return nil, "that player is not connected" end
-    if not Permissions.CanTarget(ply, player:GetEntity()) then return nil, "their immunity is above yours" end
-    return player
-end
+-- Limits ----------------------------------------------------------------------------------------------------------------------------
 
-local function onPlayer(fn)
-    return function(ply, args)
-        local player, why = target(ply, args.player)
-        if not player then return false, why end
-        return fn(player, args)
-    end
-end
-
-local RANKS, CONFIG, JOBS, DATABASE = "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs", "ogp_core.database"
-local function str(v) return type(v) == "string" and v or nil end
-
-Admin.AddAction("rank.create", { permission = RANKS, run = function(_, a) return Ranks.Create(str(a.id), { name = str(a.name) ~= "" and a.name or nil }) end })
-Admin.AddAction("rank.delete", { permission = RANKS, run = function(_, a) return Ranks.Delete(str(a.id)) end })
-Admin.AddAction("rank.edit", { permission = RANKS, run = function(_, a)
-    local changes = {}
-    if a.name ~= nil then changes.name = a.name end
-    if a.immunity ~= nil then changes.immunity = tonumber(a.immunity) end
-    if a.inherits ~= nil then changes.inherits = (a.inherits == "" or a.inherits == "everyone") and false or a.inherits end
-    return Ranks.Edit(str(a.id), changes)
-end })
-Admin.AddAction("rank.allow", { permission = RANKS, run = function(_, a) return Ranks.Allow(str(a.id), str(a.permission)) end })
-Admin.AddAction("rank.refuse", { permission = RANKS, run = function(_, a) return Ranks.Refuse(str(a.id), str(a.permission)) end })
-Admin.AddAction("rank.unset", { permission = RANKS, run = function(_, a) return Ranks.Unset(str(a.id), str(a.permission)) end })
-
-Admin.AddAction("player.rank", { permission = RANKS, run = onPlayer(function(player, a) return Permissions.SetRank(player, str(a.rank)) end) })
-Admin.AddAction("player.grant", { permission = RANKS, run = onPlayer(function(player, a) return Permissions.Grant(player, str(a.permission)) end) })
-Admin.AddAction("player.refuse", { permission = RANKS, run = onPlayer(function(player, a) return Permissions.Refuse(player, str(a.permission)) end) })
-Admin.AddAction("player.unset", { permission = RANKS, run = onPlayer(function(player, a) return Permissions.Unset(player, str(a.permission)) end) })
-
-local function isSecret(file, key)
-    local cfg = OGP.Config.Get(str(file) or "")
-    for _, s in ipairs(cfg and cfg.List() or {}) do
-        if s.key == key then return s.secret == true end
-    end
-    return false
-end
-
-Admin.AddAction("config.set", { permission = CONFIG, run = function(_, a)
-    local cfg = OGP.Config.Get(str(a.file) or "")
-    if not cfg then return false, "no configuration file '" .. tostring(a.file) .. "'" end
-    local ok, done, why = pcall(cfg.SetFromText, str(a.key), tostring(a.value))
-    if not ok then return false, "no setting '" .. tostring(a.key) .. "'" end
-    return done, why
-end, log = function(a) -- a password never reaches the log
-    if isSecret(a.file, a.key) then return tostring(a.file) .. " " .. tostring(a.key) .. " = (hidden)" end
-end })
-
-Admin.AddAction("database.switch", { permission = DATABASE, run = function(_, a) return OGP.DB.Switch(str(a.driver)) end })
-
-Admin.AddAction("job.create", { permission = JOBS, run = function(_, a) return Jobs.Create(str(a.id), type(a.def) == "table" and a.def or {}) end })
-Admin.AddAction("job.set", { permission = JOBS, run = function(_, a)
-    if type(a.changes) ~= "table" then return false, "nothing to change" end
-    return Jobs.Set(str(a.id), a.changes)
-end })
-Admin.AddAction("job.reset", { permission = JOBS, run = function(_, a) return Jobs.Reset(str(a.id)) end })
-Admin.AddAction("job.delete", { permission = JOBS, run = function(_, a) return Jobs.Delete(str(a.id)) end })
-
--- A player sends at most 10 actions a second.
-local budget = setmetatable({}, { __mode = "k" })
-
-function Admin.Run(ply, name, args)
-    if not Admin.MayOpen(ply) then return false, "you may not use the administration" end
+-- A player may send 40 questions and 10 actions a second.
+local budgets = setmetatable({}, { __mode = "k" })
+local function allowed(ply, kind, limit)
     local now = CurTime()
-    local b = budget[ply]
-    if not b or now - b.since >= 1 then b = { since = now, count = 0 } budget[ply] = b end
-    b.count = b.count + 1
-    if b.count > 10 then return false, "too many actions, slow down" end
-    local action = Admin._actions[name]
-    if not action then return false, "unknown action '" .. tostring(name) .. "'" end
-    if action.permission and not Permissions.Has(ply, action.permission) then return false, "you need the permission " .. action.permission end
-    local ok, result, why = pcall(action.run, ply, type(args) == "table" and args or {})
+    local box = budgets[ply]
+    if not box or now - box.since >= 1 then box = { since = now, query = 0, action = 0 } budgets[ply] = box end
+    box[kind] = box[kind] + 1
+    return box[kind] <= limit
+end
+
+local MAX_ANSWER = 60000 -- a net string holds 65535 bytes
+
+-- Queries -----------------------------------------------------------------------------------------------------------------------------
+
+function Admin.Query(ply, name, args, reply)
+    if not Admin.MayOpen(ply) then return reply(false, "you may not use the administration") end
+    if not allowed(ply, "query", 40) then return reply(false, "too many questions, slow down") end
+    local query = Admin._queries[name]
+    if not query then return reply(false, "unknown question '" .. tostring(name) .. "'") end
+    if query.permission and not Permissions.Has(ply, query.permission) then return reply(false, "you need the permission " .. query.permission) end
+    local answered = false
+    local function once(value, why)
+        if answered then return end
+        answered = true
+        if value == false then return reply(false, why or "refused") end
+        reply(true, value)
+    end
+    local ok, result, why = pcall(query.run, ply, type(args) == "table" and args or {}, once)
     if not ok then
-        OGP.Log.Error("admin action '%s' failed: %s", name, tostring(result))
-        return false, "the action failed"
+        Log.Error("admin question '%s' failed: %s", name, tostring(result))
+        return once(false, "the question failed")
     end
-    if result then
-        -- an action can say what is logged of its arguments (action.log(args) -> text, nil for all of them)
-        local text = action.log and action.log(type(args) == "table" and args or {}) or util.TableToJSON(args or {})
-        OGP.Log.Info("%s: %s %s", IsValid(ply) and ply:Nick() or "console", name, text)
-        return true
+    if result == false then once(false, why) elseif result ~= nil then once(result) end
+end
+
+net.Receive("ogp_admin_query", function(_, ply)
+    local data = util.JSONToTable(net.ReadString() or "")
+    if type(data) ~= "table" then return end
+    local id = tonumber(data.id)
+    Admin.Query(ply, data.name, data.args, function(ok, value)
+        local out = { id = id, ok = ok == true }
+        if ok then out.data = value else out.message = tostring(value) end
+        local json = util.TableToJSON(out)
+        if #json > MAX_ANSWER then json = util.TableToJSON({ id = id, ok = false, message = "the answer is too large: ask for fewer lines" }) end
+        net.Start("ogp_admin_answer")
+        net.WriteString(json)
+        net.Send(ply)
+    end)
+end)
+
+-- Actions -----------------------------------------------------------------------------------------------------------------------------
+
+local function nameOf(ply) return IsValid(ply) and ply:Nick() or "console" end
+
+-- Runs an action for a player: ok, or false and why (and `extra`, a table that goes with the answer). callback(ok, why, extra) when it is
+-- over: at once, unless the action is asynchronous.
+function Admin.Run(ply, name, args, callback)
+    callback = callback or function() end
+    if not Admin.MayOpen(ply) then return callback(false, "you may not use the administration") end
+    if not allowed(ply, "action", 10) then return callback(false, "too many actions, slow down") end
+    local action = Admin._actions[name]
+    if not action then return callback(false, "unknown action '" .. tostring(name) .. "'") end
+    if action.permission and not Permissions.Has(ply, action.permission) then return callback(false, "you need the permission " .. action.permission) end
+    args = type(args) == "table" and args or {}
+    local function finish(result, why, extra)
+        if result then
+            -- an action can say what is logged of its arguments (action.log(args) -> text, nil for all of them)
+            local text = action.log and action.log(args)
+            Log.Write("admin.action", { actor = ply, data = { action = name, args = text or args } })
+            Log.Info("%s: %s %s", nameOf(ply), name, text or util.TableToJSON(args))
+            return callback(true, why, extra)
+        end
+        callback(false, why or "refused", extra)
     end
-    return false, why or "refused"
+    if action.async then
+        local ok, err = pcall(action.run, ply, args, finish)
+        if not ok then
+            Log.Error("admin action '%s' failed: %s", name, tostring(err))
+            callback(false, "the action failed")
+        end
+        return
+    end
+    local ok, result, why, extra = pcall(action.run, ply, args)
+    if not ok then
+        Log.Error("admin action '%s' failed: %s", name, tostring(result))
+        return callback(false, "the action failed")
+    end
+    finish(result, why, extra)
 end
 
 net.Receive("ogp_admin_action", function(_, ply)
     local data = util.JSONToTable(net.ReadString() or "")
-    local ok, why
-    if type(data) ~= "table" then ok, why = false, "bad request" else ok, why = Admin.Run(ply, data.action, data.args) end
-    net.Start("ogp_admin_result")
-    net.WriteString(util.TableToJSON({ ok = ok == true, message = ok and "Done." or tostring(why) }))
-    net.Send(ply)
-    soon()
+    local function send(ok, why, extra)
+        local out = { id = type(data) == "table" and tonumber(data.id) or nil, ok = ok == true, message = ok and (why or "Done.") or tostring(why) }
+        for k, v in pairs(extra or {}) do out[k] = v end
+        net.Start("ogp_admin_result")
+        net.WriteString(util.TableToJSON(out))
+        net.Send(ply)
+    end
+    if type(data) ~= "table" then return send(false, "bad request") end
+    Admin.Run(ply, data.action, data.args, send)
 end)
-
--- A player whose rank or permissions change learns at once whether the window is theirs.
-hook.Add("OGP.RankChanged", "OGP.Admin.Access", function(player)
-    if player:IsOnline() then Admin.SendState(player:GetEntity()) end
-end)
-OGP.Net.OnReady("ogp_admin.state", function(ply) Admin.SendState(ply) end)

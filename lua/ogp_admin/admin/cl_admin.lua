@@ -1,303 +1,232 @@
--- The administration window (F2). It shows what the server sends (OGP.Admin.State) and asks the server for every change.
--- Other addons add a tab of their own:
---   OGP.Admin.AddTab("my_addon", { title = "My addon", build = function(ui, state, act) return { ui.Label{ "..." } } end })
--- `state` is the last state the server sent (state.extra.<name> holds what OGP.Admin.AddState gave), act(action, args) asks the server.
+-- The administration window (F2), on the player's computer. A list of sections on the left, the section on the right. The window keeps nothing
+-- of the server: a section asks what it shows (a page at a time), is told when it changed, and asks the server for every change.
+--
+-- Another addon adds to it:
+--   OGP.Admin.Section("my_addon", { title = "My addon", order = 60, can = "my_addon",
+--       build = function(ui, view) return ui.VBox{ ui.Label{ "..." } } end })
+--     `can`: a word of OGP.Admin.state.can (see OGP.Admin.AddCapability on the server): the section is listed only when it is true.
+--     `view` is what the section may use, and it is cleaned up when the player goes elsewhere:
+--       view.Query(name, args, function(data) end)    ask the server (OGP.Admin.AddQuery)
+--       view.Act(name, args, function(result) end)    do something (OGP.Admin.AddAction); result = { ok, message, lines }
+--       view.Run("ban 7656119... 7d rude", function(result) end)   run a command of OGP as the player; it asks for a code when it needs one
+--       view.Watch({ "players" }, function() end)     called when the server says one of these topics changed
+--       view.Every(5, function() end)                 called every 5 seconds while the section is shown
+--   OGP.Admin.PlayerPage("my_addon", { title = "Mine", query = "my_addon.player", columns = { { id = "name", title = "Name" } } })
+--     (the server gives the page to the sheet of a player: OGP.Admin.AddPlayerPage) shows the rows `query` answers for { id = SteamID64 }.
+--   OGP.Admin.Card("my_addon", { title = "Mine", build = function(ui, data) return ui.Label{ data } end })   a card of the dashboard that the
+--     server fills (OGP.Admin.AddCard) with the answer under data.cards.my_addon.
 
 local Admin = OGP.Admin
 
 Admin.state = Admin.state or { open = false, can = {} }
-Admin._tabs = Admin._tabs or {}
-Admin._tabOrder = Admin._tabOrder or {}
+Admin._sections = Admin._sections or {}
+Admin._pages = Admin._pages or {}
+Admin._cards = Admin._cards or {}
 
-local window, rev
+local window, nav, content, current, view
+local nextId = 0
+local waiting = {}      -- id -> function(answer)
+local listeners = {}    -- topic -> list of { view, fn }
 
-function Admin.Act(action, args)
-    net.Start("ogp_admin_action")
-    net.WriteString(util.TableToJSON({ action = action, args = args or {} }))
+-- Talking to the server ------------------------------------------------------------------------------------------------------------
+
+local function send(name, payload)
+    net.Start(name)
+    net.WriteString(util.TableToJSON(payload))
     net.SendToServer()
 end
-local act = Admin.Act
 
-function Admin.AddTab(id, def)
-    if not Admin._tabs[id] then Admin._tabOrder[#Admin._tabOrder + 1] = id end
-    Admin._tabs[id] = def
+local function toast(ok, message)
+    if message and message ~= "" then notification.AddLegacy(tostring(message), ok and 0 or 1, 4) end
+    surface.PlaySound(ok and "buttons/button14.wav" or "buttons/button10.wav")
+end
+Admin.Toast = toast
+
+function Admin.Query(name, args, callback)
+    nextId = nextId + 1
+    waiting[nextId] = callback
+    send("ogp_admin_query", { id = nextId, name = name, args = args or {} })
 end
 
--- Pieces ---------------------------------------------------------------------------------------------------------------------
-
-local function field(ui, label, value, submit, opts)
-    opts = opts or {}
-    local s = ui.State({ v = tostring(value == nil and "" or value) })
-    return ui.HBox{ gap = 6,
-        ui.Label{ label, size = { opts.labelWidth or 130, 24 } },
-        ui.Input{ bind = s.v, grow = 1, on_submit = function(text) submit(text) end },
-        ui.Button{ opts.button or "Set", on_click = function() submit(s.v:Get()) end },
-    }
+function Admin.Act(action, args, callback)
+    nextId = nextId + 1
+    waiting[nextId] = callback
+    send("ogp_admin_action", { id = nextId, action = action, args = args or {} })
 end
 
-local function choice(ui, label, options, value, submit)
-    local s = ui.State({ v = value })
-    return ui.HBox{ gap = 6,
-        ui.Label{ label, size = { 130, 24 } },
-        ui.Select{ bind = s.v, options = options, grow = 1 },
-        ui.Button{ "Set", on_click = function() submit(s.v:Get()) end },
-    }
-end
+net.Receive("ogp_admin_answer", function()
+    local data = util.JSONToTable(net.ReadString() or "")
+    if type(data) ~= "table" then return end
+    local callback = waiting[data.id]
+    waiting[data.id] = nil
+    if callback then callback(data) end
+end)
 
--- A list of permissions with a button to forget each, and a line to add one (allow or refuse).
-local function permissionList(ui, entries, onAllow, onRefuse, onUnset)
-    local rows = {}
-    for _, entry in ipairs(entries) do
-        local refused = string.sub(entry, 1, 1) == "-"
-        local name = refused and string.sub(entry, 2) or entry
-        rows[#rows + 1] = ui.HBox{ gap = 6,
-            ui.Label{ (refused and "refused  " or "allowed  ") .. name, grow = 1, color = refused and "danger" or nil },
-            ui.Button{ "Forget", on_click = function() onUnset(name) end },
-        }
-    end
-    if #rows == 0 then rows[1] = ui.Label{ "No permission." } end
-    local s = ui.State({ v = "" })
-    rows[#rows + 1] = ui.HBox{ gap = 6,
-        ui.Input{ bind = s.v, grow = 1 },
-        ui.Button{ "Allow", style = "accent", on_click = function() onAllow(s.v:Get()) end },
-        ui.Button{ "Refuse", on_click = function() onRefuse(s.v:Get()) end },
-    }
-    return rows
-end
+net.Receive("ogp_admin_result", function()
+    local data = util.JSONToTable(net.ReadString() or "")
+    if type(data) ~= "table" then return end
+    local callback = waiting[data.id]
+    waiting[data.id] = nil
+    if callback then callback(data) else toast(data.ok, data.message) end
+end)
 
-local function rankOptions(state, withEveryone)
-    local options = {}
-    for _, rank in ipairs(state.ranks or {}) do
-        if withEveryone or rank.id ~= "everyone" then options[#options + 1] = { id = rank.id, label = rank.name .. " (" .. rank.id .. ")" } end
-    end
-    return options
-end
-
--- Tabs -----------------------------------------------------------------------------------------------------------------------
-
-function Admin.RanksTab(ui, state)
-    if not state.can.ranks then return { ui.Label{ "You need the permission ogp_core.ranks." } } end
-    local out = {}
-    local s = ui.State({ id = "", name = "" })
-    out[#out + 1] = ui.HBox{ gap = 6,
-        ui.Label{ "New rank", size = { 130, 24 } },
-        ui.Input{ bind = s.id, grow = 1 },
-        ui.Input{ bind = s.name, grow = 1 },
-        ui.Button{ "Create", style = "accent", on_click = function() act("rank.create", { id = s.id:Get(), name = s.name:Get() }) end },
-    }
-    out[#out + 1] = ui.Label{ "Id (lowercase), then the name shown." }
-    for _, rank in ipairs(state.ranks or {}) do
-        local id = rank.id
-        local body = {}
-        if id == "everyone" then
-            body[#body + 1] = ui.Label{ "Everybody has this rank under their own. It cannot be deleted; only its permissions change." }
-        else
-            body[#body + 1] = field(ui, "Name", rank.name, function(v) act("rank.edit", { id = id, name = v }) end)
-            body[#body + 1] = field(ui, "Immunity", rank.immunity, function(v) act("rank.edit", { id = id, immunity = v }) end)
-            local parents = { { id = "everyone", label = "Nothing but everyone" } }
-            for _, o in ipairs(rankOptions(state, false)) do if o.id ~= id then parents[#parents + 1] = o end end
-            body[#body + 1] = choice(ui, "Inherits from", parents, rank.inherits or "everyone", function(v) act("rank.edit", { id = id, inherits = v }) end)
+net.Receive("ogp_admin_changed", function()
+    local topics = util.JSONToTable(net.ReadString() or "")
+    if type(topics) ~= "table" then return end
+    for _, topic in ipairs(topics) do
+        for _, l in ipairs(listeners[topic] or {}) do
+            if l.view.alive then l.fn(topic) end
         end
-        for _, row in ipairs(permissionList(ui, rank.permissions or {},
-            function(p) act("rank.allow", { id = id, permission = p }) end,
-            function(p) act("rank.refuse", { id = id, permission = p }) end,
-            function(p) act("rank.unset", { id = id, permission = p }) end)) do
-            body[#body + 1] = row
+    end
+    hook.Run("OGP.Admin.Changed", topics)
+end)
+
+-- A command of OGP, run for the player. What it says is shown; when it asks for a code, a dialog shows what will happen and sends the
+-- code back if the player agrees.
+function Admin.Run(line, callback)
+    Admin.Act("command.run", { line = line }, function(r)
+        if r.confirm then
+            OGP.UI.Dialog.Confirm{ title = "Are you sure?", text = table.concat(r.lines or {}, "\n"), yes = "Yes, do it",
+                on_yes = function() Admin.Run("ogp_confirm " .. r.confirm, callback) end }
+            return
         end
-        if id ~= "everyone" then
-            body[#body + 1] = ui.Button{ "Delete this rank", on_click = function() act("rank.delete", { id = id }) end }
-        end
-        out[#out + 1] = ui.Collapsible{ rank.name .. "  (" .. id .. ", immunity " .. rank.immunity .. ")", ui.VBox{ gap = 4, padding = 4, body } }
-    end
-    return out
+        toast(r.ok, table.concat(r.lines or {}, "  ") ~= "" and table.concat(r.lines, "  ") or r.message)
+        if callback then callback(r) end
+    end)
 end
 
-function Admin.PlayersTab(ui, state)
-    if not state.can.ranks then return { ui.Label{ "You need the permission ogp_core.ranks." } } end
+-- Sections ---------------------------------------------------------------------------------------------------------------------------
+
+function Admin.Section(id, def)
+    Admin._sections[id] = def
+    def.id = id
+end
+function Admin.PlayerPage(id, def) Admin._pages[id] = def end
+function Admin.Card(id, def) Admin._cards[id] = def end
+
+local function listed()
     local out = {}
-    for _, p in ipairs(state.players or {}) do
-        local pid = p.id
-        local body = { choice(ui, "Rank", rankOptions(state, true), p.rank, function(v) act("player.rank", { player = pid, rank = v }) end) }
-        body[#body + 1] = ui.Label{ "Their own permissions (above their rank's):" }
-        for _, row in ipairs(permissionList(ui, p.own or {},
-            function(perm) act("player.grant", { player = pid, permission = perm }) end,
-            function(perm) act("player.refuse", { player = pid, permission = perm }) end,
-            function(perm) act("player.unset", { player = pid, permission = perm }) end)) do
-            body[#body + 1] = row
-        end
-        out[#out + 1] = ui.Collapsible{ p.name .. "  (" .. p.rank .. ")", ui.VBox{ gap = 4, padding = 4, body } }
+    for id, def in pairs(Admin._sections) do
+        if Admin.state.open and (def.can == nil or Admin.state.can[def.can]) then out[#out + 1] = def end
     end
-    if #out == 0 then out[1] = ui.Label{ "Nobody is connected." } end
+    table.sort(out, function(a, b)
+        if (a.order or 50) ~= (b.order or 50) then return (a.order or 50) < (b.order or 50) end
+        return a.id < b.id
+    end)
     return out
 end
+Admin.ListedSections = listed
 
-function Admin.PermissionsTab(ui, state)
-    local out = { ui.Label{ "The permissions addons declared. In a rank, \"a.*\" gives every permission under a, \"*\" gives all, \"-a.b\" refuses one." } }
-    for _, def in ipairs(state.permissions or {}) do
-        out[#out + 1] = ui.HBox{ gap = 8, ui.Label{ def.id, size = { 240, 20 } }, ui.Label{ def.description, grow = 1 } }
-    end
-    return out
-end
-
-local function settingRow(ui, file, e)
-    local label = e.key
-    local submit = function(v) act("config.set", { file = file, key = e.key, value = tostring(v) }) end
-    local control
-    if e.type == "boolean" then
-        local s = ui.State({ v = e.value == true })
-        control = ui.Checkbox{ "", bind = s.v, on_change = function(v) submit(v and "true" or "false") end }
-    elseif e.secret then -- a password: never shown; typing a new one replaces it
-        local s = ui.State({ v = "" })
-        control = ui.HBox{ gap = 6, grow = 1,
-            ui.Label{ e.shown or "", color = "textMuted", size = { 80, 24 } },
-            ui.Input{ bind = s.v, grow = 1, on_submit = function(t) if t ~= "" then submit(t) end end },
-            ui.Button{ "Set", on_click = function() if s.v:Get() ~= "" then submit(s.v:Get()) end end },
-        }
-    elseif e.enum then
-        local s = ui.State({ v = e.value })
-        control = ui.Select{ bind = s.v, options = e.enum, grow = 1, on_change = function(v) submit(v) end }
-    else
-        local s = ui.State({ v = tostring(e.shown or e.value) })
-        control = ui.HBox{ gap = 6, grow = 1,
-            ui.Input{ bind = s.v, grow = 1, on_submit = function(t) submit(t) end },
-            ui.Button{ "Set", on_click = function() submit(s.v:Get()) end },
-        }
-    end
-    return ui.VBox{ gap = 2,
-        ui.HBox{ gap = 6, ui.Label{ label, size = { 200, 24 } }, control },
-        ui.Label{ (e.description or "") .. "  (default " .. tostring(e.default) .. ")", color = "textMuted" },
-    }
-end
-
--- The database: which one the server uses, and a button to move everything to the other (OGP.DB.Switch).
-local function databaseSection(ui, db)
-    local other = db.driver == "mysql" and "sqlite" or "mysql"
-    local names = { sqlite = "SQLite (the game's sv.db)", mysql = "MySQL" }
-    return ui.Collapsible{ "Database", ui.VBox{ gap = 6, padding = 4,
-        ui.Label{ "In use: " .. (names[db.driver] or tostring(db.driver)) },
-        ui.Label{ "Moving copies every table to the other database, then uses it; the other side is never emptied. The server waits"
-            .. " until it is done. Set the MySQL settings in ogp_core/database first.", color = "textMuted" },
-        ui.Button{ "Move everything to " .. names[other], on_click = function() act("database.switch", { driver = other }) end },
-    } }
-end
-
-function Admin.SettingsTab(ui, state)
-    if not state.can.config and not state.database then return { ui.Label{ "You need the permission ogp_core.config." } } end
-    local out = {}
-    if state.database then out[#out + 1] = databaseSection(ui, state.database) end
-    for _, file in ipairs(state.configs or {}) do
-        local rows = {}
-        for _, e in ipairs(file.entries) do rows[#rows + 1] = settingRow(ui, file.name, e) end
-        out[#out + 1] = ui.Collapsible{ file.name, ui.VBox{ gap = 6, padding = 4, rows } }
-    end
-    return out
-end
-
-local function joinList(list) return table.concat(list or {}, ", ") end
-local function splitList(text)
-    local out = {}
-    for item in string.gmatch(text or "", "[^,%s]+") do out[#out + 1] = item end
-    return out
-end
-
-function Admin.JobsTab(ui, state)
-    if not state.can.jobs then return { ui.Label{ "You need the permission ogp_core.jobs." } } end
-    local out = {}
-    local s = ui.State({ id = "", name = "" })
-    out[#out + 1] = ui.HBox{ gap = 6,
-        ui.Label{ "New job", size = { 130, 24 } },
-        ui.Input{ bind = s.id, grow = 1 },
-        ui.Input{ bind = s.name, grow = 1 },
-        ui.Button{ "Create", style = "accent", on_click = function() act("job.create", { id = s.id:Get(), def = { name = s.name:Get() } }) end },
-    }
-    for _, job in ipairs(state.jobs or {}) do
-        local id = job.id
-        local function set(key, value) act("job.set", { id = id, changes = { [key] = value } }) end
-        local num = function(key) return function(v) set(key, tonumber(v) or v) end end
-        local body = {
-            field(ui, "Name", job.name, function(v) set("name", v) end),
-            field(ui, "Description", job.description, function(v) set("description", v) end),
-            field(ui, "Salary", job.salary, num("salary")),
-            field(ui, "Max players", job.max, num("max")),
-            field(ui, "Category", job.category, function(v) set("category", v) end),
-            field(ui, "Order", job.order, num("order")),
-            field(ui, "Models", joinList(job.models), function(v) set("models", splitList(v)) end),
-            field(ui, "Weapons", joinList(job.weapons), function(v) set("weapons", splitList(v)) end),
-            field(ui, "Requires", job.requires or "", function(v) set("requires", v ~= "" and v or nil) end),
-        }
-        local c = job.color or {}
-        body[#body + 1] = field(ui, "Color (r g b)", (c.r or 255) .. " " .. (c.g or 255) .. " " .. (c.b or 255), function(v)
-            local r, g, b = string.match(v, "(%d+)%D+(%d+)%D+(%d+)")
-            if r then set("color", { r = tonumber(r), g = tonumber(g), b = tonumber(b) }) end
+local function newView()
+    local v = { alive = true, timers = {} }
+    function v.Query(name, args, callback)
+        Admin.Query(name, args, function(answer)
+            if not v.alive then return end
+            if answer.ok then callback(answer.data) else toast(false, answer.message) end
         end)
-        local def = ui.State({ v = job.default == true })
-        body[#body + 1] = ui.Checkbox{ "New players get this job", bind = def.v, on_change = function(v) set("default", v) end }
-        if job.fromData then
-            body[#body + 1] = ui.Button{ "Delete this job", on_click = function() act("job.delete", { id = id }) end }
-        else
-            body[#body + 1] = ui.Button{ "Back to the addon's values", on_click = function() act("job.reset", { id = id }) end }
-        end
-        out[#out + 1] = ui.Collapsible{ job.name .. "  (" .. id .. (job.fromData and "" or ", from an addon") .. ")", ui.VBox{ gap = 4, padding = 4, body } }
     end
-    return out
+    function v.Act(name, args, callback)
+        Admin.Act(name, args, function(r)
+            toast(r.ok, r.message)
+            if v.alive and callback then callback(r) end
+        end)
+    end
+    function v.Run(line, callback) Admin.Run(line, function(r) if v.alive and callback then callback(r) end end) end
+    function v.Watch(topics, fn)
+        for _, topic in ipairs(topics) do
+            listeners[topic] = listeners[topic] or {}
+            table.insert(listeners[topic], { view = v, fn = fn })
+        end
+    end
+    function v.Every(seconds, fn)
+        local name = "OGP.Admin.every." .. tostring(v) .. "." .. tostring(#v.timers + 1)
+        v.timers[#v.timers + 1] = name
+        timer.Create(name, seconds, 0, function()
+            if v.alive and (not window or window:IsOpen()) then fn() end
+        end)
+    end
+    function v.Dispose()
+        v.alive = false
+        for _, name in ipairs(v.timers) do timer.Remove(name) end
+        for _, list in pairs(listeners) do
+            for i = #list, 1, -1 do if list[i].view == v then table.remove(list, i) end end
+        end
+    end
+    v.can = Admin.state.can
+    return v
 end
 
--- The window ------------------------------------------------------------------------------------------------------------------
-
-local function list(fn)
+local function showSection(id)
+    local def = Admin._sections[id]
+    if not def or not IsValid(content) then return end
+    if view then view.Dispose() end
+    current = id
+    view = newView()
+    content:Clear()
     local ui = OGP.UI
-    return ui.Scroll{ ui.List{ gap = 6, padding = 6, watch = { rev.n }, items = function() return fn(ui, Admin.state, act) end } }
+    local ok, node = pcall(def.build, ui, view)
+    if not ok then
+        OGP.Log.Error("the section '%s' of the administration failed: %s", id, tostring(node))
+        node = ui.Label{ "This section failed to open. See the console." }
+    end
+    ui.Mount(node, content)
+    content:InvalidateLayout()
+    if nav then nav:Refresh() end
 end
+Admin.Show = showSection
+function Admin.Current() return current end
 
-local BUILT_IN = {
-    { "Ranks", "RanksTab" }, { "Players", "PlayersTab" }, { "Permissions", "PermissionsTab" },
-    { "Settings", "SettingsTab" }, { "Jobs", "JobsTab" },
-}
+-- The window ---------------------------------------------------------------------------------------------------------------------------
 
 function Admin.Build()
     local ui = OGP.UI
-    rev = rev or ui.State({ n = 0 })
-    local tabs = {}
-    for _, t in ipairs(BUILT_IN) do
-        local name = t[2]
-        tabs[#tabs + 1] = ui.Tab{ t[1], list(function(u, st, a) return Admin[name](u, st, a) end) }
-    end
-    for _, id in ipairs(Admin._tabOrder) do
-        local def = Admin._tabs[id]
-        tabs[#tabs + 1] = ui.Tab{ def.title or id, list(def.build) }
-    end
-    window = ui.Window{ id = "ogp_admin.main", title = "Administration", size = { 820, 600 },
-        ui.Tabs{ tabs },
+    window = ui.Window{ id = "ogp_admin.main", title = "Administration", size = { 1040, 680 }, min = { 760, 480 },
+        on_open = function() if current then showSection(current) end end, -- what it shows is asked again each time it opens
+        ui.HBox{ gap = 8, padding = 0,
+            ui.VBox{ id = "nav", gap = 4, padding = 4, size = { 190, 100 }, items = function()
+                local out = {}
+                for _, def in ipairs(listed()) do
+                    out[#out + 1] = ui.Button{ def.title or def.id, style = def.id == current and "accent" or nil, on_click = function() showSection(def.id) end }
+                end
+                return out
+            end },
+            ui.Fill{ id = "content", grow = 1 },
+        },
     }
+    nav, content = window:Find("nav"), window:Find("content")
     return window
 end
 
 function Admin.GetWindow() return window end
+
+-- The sections that may be shown change with the permissions: the list is made again, and the one shown stays if it is still allowed.
+local function refreshWindow()
+    if not OGP.UI or not OGP.UI.Window then return end
+    if Admin.state.open and not window then
+        Admin.Build()
+    elseif not Admin.state.open and window then
+        if view then view.Dispose() view = nil end
+        window:Remove()
+        window, nav, content, current = nil, nil, nil, nil
+        return
+    end
+    if not window then return end
+    local sections = listed()
+    local still = false
+    for _, def in ipairs(sections) do if def.id == current then still = true end end
+    if not still and #sections > 0 then showSection(sections[1].id) elseif nav then nav:Refresh() end
+end
 
 net.Receive("ogp_admin_state", function()
     local data = util.JSONToTable(net.ReadString() or "")
     if type(data) ~= "table" then return end
     data.can = data.can or {}
     Admin.state = data
-    if not OGP.UI or not OGP.UI.Window then return end
-    if data.open and not window then
-        Admin.Build()
-    elseif not data.open and window then
-        window:Remove()
-        window = nil
-    end
-    if rev then rev.n:Set(rev.n:Get() + 1) end
+    refreshWindow()
     hook.Run("OGP.Admin.StateUpdated", data)
 end)
 
--- F2: the server sent the state just before, so the window exists if the player may open it.
+-- F2: the server sent the access just before, so the window exists if the player may open it.
 net.Receive("ogp_admin_toggle", function()
     if window then window:Toggle() end
-end)
-
-net.Receive("ogp_admin_result", function()
-    local data = util.JSONToTable(net.ReadString() or "")
-    if type(data) ~= "table" then return end
-    notification.AddLegacy(tostring(data.message), data.ok and 0 or 1, 4)
-    surface.PlaySound(data.ok and "buttons/button14.wav" or "buttons/button10.wav")
 end)
