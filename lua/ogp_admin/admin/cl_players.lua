@@ -169,8 +169,8 @@ local function sheet(ui, view, p, ranks, tab)
         ui.Tab{ "Logs", logsPage(ui, view, p) },
     }
     for _, page in ipairs(p.pages or {}) do
-        local def = Admin._pages[page.id]
-        if def then pages[#pages + 1] = ui.Tab{ def.title or page.title or page.id, extraPage(ui, view, p, def, page) } end
+        local def = Admin._pages[page.id] or page -- a page of the server alone is drawn from what the server says of it
+        pages[#pages + 1] = ui.Tab{ def.title or page.title or page.id, extraPage(ui, view, p, def, page) }
     end
     return ui.VBox{ gap = 4, ui.Paragraph{ p.name .. (p.online and "" or "  (away)"), type = "title", max_width = 400 }, ui.Tabs{ bind = tab, pages } }
 end
