@@ -6,12 +6,12 @@ The administration of an OGP server, in game. It is a window that F2 opens and c
 | Section | What it does |
 |---|---|
 | Dashboard | Players, tickets, warnings and sanctions at a glance, and what addons add |
-| Players | The list (with the players who left), and a sheet for each: summary, rank and rights, money and job, sanctions, logs. Kick, ban, mute, warn, heal, teleport… from the sheet |
+| Players | The list (with the players who left), and a sheet for each: summary, rank and rights, sanctions, logs, and the pages addons add (OGP RP adds the job and the money). Kick, ban, mute, warn, heal, teleport… from the sheet |
 | Moderation | The active bans, the warnings and the mutes, and who gave them |
 | Tickets | The reports of the players: read, answer, close |
 | Logs | Search the logs by category, player and time; statistics; which categories are kept |
 | Ranks and rights | Create, rename and delete ranks; what a rank inherits, its immunity, its permissions; every permission the addons know |
-| Jobs and economy | Create, change and delete jobs; the settings of the economy |
+| What addons add | OGP RP adds a Jobs section (create, change and delete jobs) and a Shop section; OGP Inventory a page in the sheet |
 | World | The server rules (what players may do) and the map |
 | Server | Settings of every addon, the database (SQLite or MySQL), the addons, the performance and the anti-spam |
 
@@ -37,7 +37,7 @@ keeps the data of the others.
 
 ## Installation
 
-1. Install **OGP Core** (0.22 or later) and **OGP UI** (0.2 or later).
+1. Install **OGP Core** (0.25 or later) and **OGP UI** (0.2 or later).
 2. Put the `ogp_admin` folder in `garrysmod/addons/` on the server.
 
 Clients download what they need from the server.
@@ -52,7 +52,7 @@ Clients download what they need from the server.
 | `ogp_core.tickets` | The Tickets section |
 | `ogp_core.logs` | The Logs section and the logs of a player |
 | `ogp_core.ranks` | Ranks and rights |
-| `ogp_core.jobs`, `ogp_core.jobs.assign`, `ogp_core.economy` | Jobs and economy |
+| `ogp_rp.jobs`, `ogp_rp.jobs.assign`, `ogp_rp.economy` | OGP RP's Jobs section, and the job and money pages of a player (when OGP RP is installed) |
 | `ogp_core.rules`, `ogp_core.world` | The World section |
 | `ogp_core.config`, `ogp_core.database`, `ogp_core.server`, `ogp_core.spam` | The pages of the Server section |
 
@@ -111,8 +111,11 @@ end })
 
 - `view.Query(name, args, fn)`, `view.Act(name, args, fn)` (the outcome is shown as a notification), `view.Run(line, fn)` (runs a command
   line as a command of the core), `view.Watch(topics, fn)`, `view.Every(seconds, fn)`. A section's view is disposed when another opens.
+- What an addon knows of each player, in the list and the summary: on the server `OGP.Admin.AddPlayerField("job", function(player) return "medic" end)`
+  (a text or a number), on the client `OGP.Admin.PlayerField("job", { title = "Job", order = 30, column = 2 })` (`column`: a width, to add a column to the list).
 - A page in the sheet of a player: on the server `OGP.Admin.AddPlayerPage("id", { title, query, permission })` (the query gets `{ id }`, the
-  SteamID64), on the client `OGP.Admin.PlayerPage("id", { title, columns })`.
+  SteamID64), on the client `OGP.Admin.PlayerPage("id", { title, columns })`, or `{ title, build = function(ui, view, p) … end }` to draw it
+  yourself (`p` is the sheet).
 - A card on the dashboard: on the server `OGP.Admin.AddCard("id", { permission, run = function(ply) return "text" end })`, on the client
   `OGP.Admin.Card("id", { title, build = function(ui, data) … end })`.
 - The server accepts 40 queries and 10 actions a second from a player, and refuses an answer larger than 60 kB (ask by pages).

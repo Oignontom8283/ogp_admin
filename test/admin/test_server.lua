@@ -1,7 +1,7 @@
 return function(T, Mock, root, coreRoot)
     local A = require("setup")(Mock, root, coreRoot)
-    local ALL = { "ogp_admin.open", "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs", "ogp_core.logs", "ogp_core.mod.view", "ogp_core.mod.ban",
-        "ogp_core.mod.unban", "ogp_core.mod.warn", "ogp_core.tickets", "ogp_core.rules", "ogp_core.world", "ogp_core.server", "ogp_core.players", "ogp_core.economy" }
+    local ALL = { "ogp_admin.open", "ogp_core.ranks", "ogp_core.config", "ogp_core.logs", "ogp_core.mod.view", "ogp_core.mod.ban",
+        "ogp_core.mod.unban", "ogp_core.mod.warn", "ogp_core.tickets", "ogp_core.rules", "ogp_core.world", "ogp_core.server", "ogp_core.players" }
 
     local function ids(rows) local out = {} for _, r in ipairs(rows) do out[#out + 1] = r.id end return table.concat(out, ",") end
 
@@ -46,7 +46,7 @@ return function(T, Mock, root, coreRoot)
         env.OGP.Permissions.SetRank(alice, "admin")
         world:Flush()
         T.truthy(client.env.OGP.Admin.state.open)
-        T.truthy(client.env.OGP.Admin.state.can.jobs)
+        T.truthy(client.env.OGP.Admin.state.can.ranks)
         T.truthy(client.env.OGP.Admin.GetWindow())
         env.OGP.Permissions.SetRank(alice, "everyone")
         world:Flush()
@@ -114,12 +114,12 @@ return function(T, Mock, root, coreRoot)
         world:Flush()
         T.eq(#told, 1, "the two changes together")
         T.contains(told[1], "ranks")
-        T.falsy(string.find(told[1], "jobs", 1, true))
+        T.falsy(string.find(told[1], "my_addon", 1, true))
         T.eq(other.env.OGP.Admin.state.open, false, "the one who may not open it is told nothing")
         told = {}
-        env.OGP.Jobs.Create("baker", { name = "Baker" })
+        env.OGP.Admin.Changed("my_addon")
         world:Flush()
-        T.contains(told[1], "jobs")
+        T.contains(told[1], "my_addon")
         told = {}
         A.join(world, server, "carol")
         world:Flush()
@@ -174,32 +174,29 @@ return function(T, Mock, root, coreRoot)
         T.contains(A.query(world, client, "config.file", { name = "nope" }).message, "no configuration file")
         local entries = A.query(world, client, "config.file", { name = "ogp_core" }).data.entries
         T.truthy(#entries > 0)
-        T.truthy(A.act(world, client, "config.set", { file = "ogp_core", key = "salary_interval", value = "120" }).ok)
-        T.eq(env.OGP.Jobs.Config.salary_interval, 120)
-        T.falsy(A.act(world, client, "config.set", { file = "ogp_core", key = "salary_interval", value = "1" }).ok, "below the minimum")
+        T.truthy(A.act(world, client, "config.set", { file = "ogp_core", key = "confirm_seconds", value = "120" }).ok)
+        T.eq(env.OGP.Config.Get("ogp_core").confirm_seconds, 120)
+        T.falsy(A.act(world, client, "config.set", { file = "ogp_core", key = "confirm_seconds", value = "1" }).ok, "below the minimum")
         T.falsy(A.act(world, client, "config.set", { file = "ogp_core", key = "nothing", value = "1" }).ok)
         T.falsy(A.act(world, client, "config.set", { file = "nope", key = "x", value = "1" }).ok)
     end)
 
-    T.test("jobs: create, change, delete those of the server owner, reset those of addons", function()
+    T.test("an addon adds a field to the players: in the list and in the sheet", function()
         local world, server, env = A.server()
-        local client = A.join(world, server, "alice", { permissions = ALL })
-        env.OGP.Jobs.Register("worker", { name = "Worker", salary = 10 })
-        T.truthy(A.act(world, client, "job.create", { id = "baker", def = { name = "Baker" } }).ok)
-        T.truthy(A.act(world, client, "job.set", { id = "baker", changes = { salary = 40, weapons = { "weapon_crowbar" } } }).ok)
-        T.eq(env.OGP.Jobs.Get("baker").salary, 40)
-        T.falsy(A.act(world, client, "job.set", { id = "baker", changes = { salary = -2 } }).ok)
-        T.truthy(A.act(world, client, "job.set", { id = "worker", changes = { salary = 15 } }).ok)
-        T.falsy(A.act(world, client, "job.delete", { id = "worker" }).ok)
-        T.truthy(A.act(world, client, "job.reset", { id = "worker" }).ok)
-        T.eq(env.OGP.Jobs.Get("worker").salary, 10)
-        T.truthy(A.act(world, client, "job.delete", { id = "baker" }).ok)
-        local fromData
-        for _, j in ipairs(A.query(world, client, "jobs.list", {}).data.rows) do if j.id == "worker" then fromData = j.fromData end end
-        T.eq(fromData, false)
+        env.OGP.Admin.AddPlayerField("level", function(player) return 7 end)
+        env.OGP.Admin.AddPlayerField("broken", function(player) error("boom") end)
+        env.OGP.Admin.AddPlayerField("table", function(player) return {} end)
+        env.OGP.Admin.AddPlayerPage("my_addon.page", { title = "Mine" })
+        T.falsy(pcall(env.OGP.Admin.AddPlayerField, "x", "not a function"))
+        local client, _, player = A.join(world, server, "alice", { permissions = ALL })
+        local list = A.query(world, client, "players.list", { search = "" }).data.rows[1]
+        T.eq(list.fields.level, 7)
+        T.eq(list.fields.broken, nil, "a field that fails is left out")
+        T.eq(list.fields.table, nil, "only a text or a number")
+        local sheet = A.query(world, client, "players.sheet", { id = player.id }).data
+        T.eq(sheet.fields.level, 7)
+        T.eq(sheet.pages[#sheet.pages].id, "my_addon.page")
     end)
-
-    -- Commands --------------------------------------------------------------------------------------------------------------------------
 
     T.test("a command is run for the player, with their permission and their immunity, and what it says comes back", function()
         local world, server, env = A.server()

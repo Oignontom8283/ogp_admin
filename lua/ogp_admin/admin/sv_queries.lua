@@ -2,7 +2,7 @@
 -- what is displayed: names, numbers, times (seconds since 1970), no entities.
 
 local Admin = OGP.Admin
-local Permissions, Ranks, Jobs, DB = OGP.Permissions, OGP.Ranks, OGP.Jobs, OGP.DB
+local Permissions, Ranks, DB = OGP.Permissions, OGP.Ranks, OGP.DB
 
 local function page(a, default, max)
     return math.Clamp(math.floor(tonumber(a.limit) or default or 25), 1, max or 100), math.max(0, math.floor(tonumber(a.offset) or 0))
@@ -26,9 +26,26 @@ local function eventOf(e)
         target = e.target, target_name = e.target and nameOf(e.target) or nil, data = e.data, map = e.map, server = e.server }
 end
 
+-- What another addon knows of a player, shown in the list and in the summary (the window draws it: OGP.Admin.PlayerField on the client):
+-- OGP.Admin.AddPlayerField("job", function(player) return "medic" end)   -- a text or a number, or nil for nothing
+Admin._playerFields = Admin._playerFields or {}
+function Admin.AddPlayerField(id, fn)
+    if type(id) ~= "string" or type(fn) ~= "function" then error("OGP.Admin.AddPlayerField: give a name and a function(player)", 2) end
+    Admin._playerFields[id] = fn
+end
+
+local function fieldsOf(p)
+    local out = {}
+    for id, fn in pairs(Admin._playerFields) do
+        local ok, value = pcall(fn, p)
+        if ok and (type(value) == "string" or type(value) == "number") then out[id] = value end
+    end
+    return out
+end
+
 local function playerRow(p)
     local ent = p:GetEntity()
-    return { id = p.id, name = p:GetName(), rank = Permissions.GetRank(ent), job = p.job and p.job.Get() or nil, money = p.money and p.money.Get() or nil,
+    return { id = p.id, name = p:GetName(), rank = Permissions.GetRank(ent), fields = fieldsOf(p),
         ping = ent:Ping(), online = true, health = ent:Health() }
 end
 
@@ -102,8 +119,7 @@ Admin.AddQuery("players.sheet", { run = function(ply, a)
     if p and p:IsOnline() then
         local ent = p:GetEntity()
         out.online, out.health, out.armor, out.alive, out.ping = true, ent:Health(), ent:Armor(), ent:Alive(), ent:Ping()
-        out.job = p.job and p.job.Get() or nil
-        out.money = p.money and p.money.Get() or nil
+        out.fields = fieldsOf(p)
         local pos = ent:GetPos()
         out.position = { math.floor(pos.x), math.floor(pos.y), math.floor(pos.z) }
         out.rank = Permissions.GetRank(ent)
@@ -223,7 +239,7 @@ Admin.AddQuery("logs.stats", { permission = "ogp_core.logs", run = function(ply,
     end)
 end })
 
--- Ranks, jobs, settings ---------------------------------------------------------------------------------------------------------------
+-- Ranks, settings ---------------------------------------------------------------------------------------------------------------
 
 Admin.AddQuery("ranks.list", { permission = "ogp_core.ranks", run = function()
     local out = {}
@@ -237,17 +253,6 @@ Admin.AddQuery("permissions.list", { permission = "ogp_core.ranks", run = functi
     local out = {}
     for _, def in ipairs(Permissions.List()) do out[#out + 1] = { id = def.id, description = def.description } end
     return { rows = out }
-end })
-
-Admin.AddQuery("jobs.list", { permission = "ogp_core.jobs", run = function()
-    local list = {}
-    for _, def in ipairs(Jobs.GetAll()) do
-        local copy = table.Copy and table.Copy(def) or util.JSONToTable(util.TableToJSON(def))
-        copy.fromData = Jobs.IsFromData(def.id)
-        copy.count = Jobs.Count(def.id)
-        list[#list + 1] = copy
-    end
-    return { rows = list }
 end })
 
 Admin.AddQuery("config.files", { permission = "ogp_core.config", run = function()

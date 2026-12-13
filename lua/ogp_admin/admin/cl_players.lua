@@ -1,5 +1,5 @@
 -- The players: a list of who is here (or who ever came), and the sheet of the one chosen, with a page for each thing to know about them:
--- summary and quick actions, rank and rights, money and job, sanctions, logs, and the pages other addons add (OGP.Admin.PlayerPage).
+-- summary and quick actions, rank and rights, sanctions, logs, and the pages other addons add (OGP.Admin.PlayerPage).
 
 local Admin = OGP.Admin
 
@@ -25,8 +25,9 @@ local function summaryPage(ui, view, p)
     if p.online then
         lines[#lines + 1] = { "Health", (p.health or 0) .. " / armor " .. (p.armor or 0) }
         lines[#lines + 1] = { "Ping", (p.ping or 0) .. " ms" }
-        lines[#lines + 1] = { "Job", p.job or "-" }
-        lines[#lines + 1] = { "Money", p.money or "-" }
+        for _, field in ipairs(Admin.PlayerFields()) do
+            if field.summary ~= false then lines[#lines + 1] = { field.title, p.fields and p.fields[field.id] or "-" } end
+        end
         if p.position then lines[#lines + 1] = { "Position", table.concat(p.position, " ") } end
     end
     if p.first then
@@ -90,26 +91,6 @@ local function rightsPage(ui, view, p, ranks)
     return ui.Scroll{ ui.VBox{ gap = 6, padding = 6, out } }
 end
 
--- Money and job -------------------------------------------------------------------------------------------------------------------------
-
-local function economyPage(ui, view, p)
-    if not p.online then return ui.Label{ "Away: money and job are for players who are here.", color = "textMuted" } end
-    local id = Admin.Quote(p.id)
-    local jobs = {}
-    for _, def in ipairs(OGP.Jobs and OGP.Jobs.GetAll and OGP.Jobs.GetAll() or {}) do jobs[#jobs + 1] = { id = def.id, label = def.name .. " (" .. def.id .. ")" } end
-    local function money(verb, title)
-        OGP.UI.Dialog.Prompt{ title = title, label = "Amount (5000, 5k, 2m)", required = true, on_submit = function(a) view.Run("money " .. verb .. " " .. id .. " " .. Admin.Quote(a)) end }
-    end
-    local s = ui.State({ job = p.job or "" })
-    return ui.VBox{ gap = 8, padding = 6,
-        Admin.Stats(ui, { { "Money", p.money or "-" }, { "Job", p.job or "-" } }),
-        view.can.economy and Admin.Buttons(ui, { { text = "Give money", run = function() money("give", "Give money") end },
-            { text = "Take money", run = function() money("take", "Take money") end }, { text = "Set the money", run = function() money("set", "Set the money") end } }) or ui.Label{ "" },
-        view.can.assign and ui.HBox{ gap = 6, ui.Label{ "Job", size = { 130, 24 } }, ui.Select{ bind = s.job, options = jobs, grow = 1 },
-            ui.Button{ "Put in this job", on_click = function() view.Run("setjob " .. id .. " " .. s.job:Get()) end } } or ui.Label{ "" },
-    }
-end
-
 -- Sanctions and logs ----------------------------------------------------------------------------------------------------------------------
 
 local function sanctionsPage(ui, view, p)
@@ -164,22 +145,34 @@ local function sheet(ui, view, p, ranks, tab)
     local pages = {
         ui.Tab{ "Summary", summaryPage(ui, view, p) },
         ui.Tab{ "Rank and rights", rightsPage(ui, view, p, ranks) },
-        ui.Tab{ "Money and job", economyPage(ui, view, p) },
         ui.Tab{ "Sanctions", sanctionsPage(ui, view, p) },
         ui.Tab{ "Logs", logsPage(ui, view, p) },
     }
     for _, page in ipairs(p.pages or {}) do
         local def = Admin._pages[page.id] or page -- a page of the server alone is drawn from what the server says of it
-        pages[#pages + 1] = ui.Tab{ def.title or page.title or page.id, extraPage(ui, view, p, def, page) }
+        local body = def.build and def.build(ui, view, p) or extraPage(ui, view, p, def, page)
+        pages[#pages + 1] = ui.Tab{ def.title or page.title or page.id, body }
     end
     return ui.VBox{ gap = 4, ui.Paragraph{ p.name .. (p.online and "" or "  (away)"), type = "title", max_width = 400 }, ui.Tabs{ bind = tab, pages } }
+end
+
+-- The columns of the list: the name, the rank, what addons add (OGP.Admin.PlayerField with a column), and when.
+local function playerColumns()
+    local columns = { { id = "name", title = "Name", width = 4 }, { id = "rank", title = "Rank", width = 2 } }
+    for _, field in ipairs(Admin.PlayerFields()) do
+        if field.column then columns[#columns + 1] = { id = field.id, title = field.title, width = field.column } end
+    end
+    columns[#columns + 1] = { id = "last", title = "", width = 1 }
+    return columns
 end
 
 Admin.Section("players", { title = "Players", order = 20, build = function(ui, view)
     local s = ui.State({ search = "", offline = false, selected = "", sheet = {}, ranks = {}, tab = 1 })
     local pager = Admin.Pager(ui, view, "players.list", { search = "", offline = false }, { per = 25, map = function(r)
-        return { id = r.id, name = r.name, rank = r.rank or "", job = r.job or "", money = r.money and tostring(r.money) or "", ping = r.ping and tostring(r.ping) or "",
+        local row = { id = r.id, name = r.name, rank = r.rank or "", ping = r.ping and tostring(r.ping) or "",
             last = r.online and "here" or Admin.Ago(r.last), player = r }
+        for _, field in ipairs(Admin.PlayerFields()) do row[field.id] = r.fields and r.fields[field.id] ~= nil and tostring(r.fields[field.id]) or "" end
+        return row
     end })
 
     local function loadSheet()
@@ -198,8 +191,7 @@ Admin.Section("players", { title = "Players", order = 20, build = function(ui, v
         ui.VBox{ gap = 6, size = { 380, 100 },
             ui.HBox{ gap = 6, ui.Input{ bind = s.search, grow = 1, on_submit = search }, ui.Button{ "Search", on_click = search } },
             ui.Checkbox{ "Include the players who left", bind = s.offline, on_change = function() search() end },
-            Admin.Table(ui, { source = pager.state.rows, selected = s.selected, columns = {
-                { id = "name", title = "Name", width = 4 }, { id = "rank", title = "Rank", width = 2 }, { id = "job", title = "Job", width = 2 }, { id = "last", title = "", width = 1 } } }),
+            Admin.Table(ui, { source = pager.state.rows, selected = s.selected, columns = playerColumns() }),
             pager.controls },
         ui.List{ grow = 1, gap = 4, watch = { s.sheet }, items = function()
             local p = s.sheet:Get()
