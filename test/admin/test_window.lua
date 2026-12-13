@@ -1,8 +1,8 @@
 return function(T, Mock, root, coreRoot)
     local A = require("setup")(Mock, root, coreRoot)
-    local ALL = { "ogp_admin.open", "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs", "ogp_core.database", "ogp_core.logs", "ogp_core.mod.view", "ogp_core.mod.ban",
+    local ALL = { "ogp_admin.open", "ogp_core.ranks", "ogp_core.config", "ogp_core.database", "ogp_core.logs", "ogp_core.mod.view", "ogp_core.mod.ban",
         "ogp_core.mod.unban", "ogp_core.mod.warn", "ogp_core.mod.kick", "ogp_core.mod.mute", "ogp_core.tickets", "ogp_core.rules", "ogp_core.world", "ogp_core.server",
-        "ogp_core.players", "ogp_core.economy", "ogp_core.jobs.assign", "ogp_core.spam", "ogp_core.announce" }
+        "ogp_core.players", "ogp_core.spam", "ogp_core.announce" }
 
     local function texts(panel, out)
         out = out or {}
@@ -76,13 +76,12 @@ return function(T, Mock, root, coreRoot)
         local _, _, _, full = opened()
         names = {}
         for _, def in ipairs(full.env.OGP.Admin.ListedSections()) do names[#names + 1] = def.id end
-        T.eq(table.concat(names, ","), "dashboard,players,moderation,tickets,logs,ranks,jobs,world,server")
+        T.eq(table.concat(names, ","), "dashboard,players,moderation,tickets,logs,ranks,world,server")
     end)
 
     T.test("every section opens and shows what the server answers, without error", function()
         local world, server, env, client, window = opened()
         env.OGP.Ranks.Create("mod", { name = "Moderator", permissions = { "ogp_rp.*", "-ogp_rp.admin" } })
-        env.OGP.Jobs.Register("worker", { name = "Worker", salary = 10 })
         local _, bob, pb = A.join(world, server, "bob")
         env.OGP.Tickets.Open(bob, "I am stuck")
         env.OGP.Mod.Warn(pb.id, { reason = "be nice", actor = nil })
@@ -95,7 +94,6 @@ return function(T, Mock, root, coreRoot)
             tickets = { "bob", "I am stuck", "Choose a ticket." },
             logs = { "Category (mod.*", "events", "What is recorded", "ticket.open" },
             ranks = { "New rank", "Moderator", "ogp_core.ranks" },
-            jobs = { "Worker  (worker, from an addon", "New job" },
             world = { "ai_disabled", "gravity", "Clean up the map", "What there is the most" },
             server = { "ogp_core", "ogp_admin", "Tick" },
         }

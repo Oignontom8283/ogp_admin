@@ -1,13 +1,12 @@
 -- What the window can do. Nearly everything is a command of OGP Core run for the player (command.run): the same permission, immunity,
--- confirmation code and log as when they type it in the chat. The few actions that are not commands (ranks, jobs, settings) call the
+-- confirmation code and log as when they type it in the chat. The few actions that are not commands (ranks, settings) call the
 -- functions of the core, after the permission they need is checked:
 --   ranks and the players' ranks and permissions   ogp_core.ranks (and the immunity of the player acted on)
 --   configuration files                            ogp_core.config
---   jobs                                           ogp_core.jobs
 --   the database                                   ogp_core.database
 
 local Admin = OGP.Admin
-local Permissions, Ranks, Jobs = OGP.Permissions, OGP.Ranks, OGP.Jobs
+local Permissions, Ranks = OGP.Permissions, OGP.Ranks
 
 local function str(v) return type(v) == "string" and v or nil end
 
@@ -34,7 +33,7 @@ Admin.AddAction("command.run", { async = true,
 
 -- Ranks --------------------------------------------------------------------------------------------------------------------------
 
-local RANKS, CONFIG, JOBS, DATABASE = "ogp_core.ranks", "ogp_core.config", "ogp_core.jobs", "ogp_core.database"
+local RANKS, CONFIG, DATABASE = "ogp_core.ranks", "ogp_core.config", "ogp_core.database"
 
 local function target(ply, id)
     local player = type(id) == "string" and OGP.Players.Get(id)
@@ -92,12 +91,3 @@ end })
 -- The window asks for a code of its own before it sends this (the command of the console is not available from the window).
 Admin.AddAction("database.switch", { permission = DATABASE, run = function(_, a) return OGP.DB.Switch(str(a.driver)) end })
 
--- Jobs -----------------------------------------------------------------------------------------------------------------------------
-
-Admin.AddAction("job.create", { permission = JOBS, run = function(_, a) return Jobs.Create(str(a.id), type(a.def) == "table" and a.def or {}) end })
-Admin.AddAction("job.set", { permission = JOBS, run = function(_, a)
-    if type(a.changes) ~= "table" then return false, "nothing to change" end
-    return Jobs.Set(str(a.id), a.changes)
-end })
-Admin.AddAction("job.reset", { permission = JOBS, run = function(_, a) return Jobs.Reset(str(a.id)) end })
-Admin.AddAction("job.delete", { permission = JOBS, run = function(_, a) return Jobs.Delete(str(a.id)) end })

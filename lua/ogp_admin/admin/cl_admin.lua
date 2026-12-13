@@ -13,6 +13,10 @@
 --       view.Every(5, function() end)                 called every 5 seconds while the section is shown
 --   OGP.Admin.PlayerPage("my_addon", { title = "Mine", query = "my_addon.player", columns = { { id = "name", title = "Name" } } })
 --     (the server gives the page to the sheet of a player: OGP.Admin.AddPlayerPage) shows the rows `query` answers for { id = SteamID64 }.
+--   OGP.Admin.PlayerPage("my_addon", { title = "Mine", build = function(ui, view, p) return ui.Label{ "..." } end })   the same, drawn by the addon
+--     (p is the sheet; view is the same as for a section). The server gives the page to the sheet: OGP.Admin.AddPlayerPage("my_addon", { title = "Mine" }).
+--   OGP.Admin.PlayerField("job", { title = "Job", order = 30, column = 2 })   what the addon says of each player (OGP.Admin.AddPlayerField on the server)
+--     is a line of the summary and, with `column` (a width), a column of the list.
 --   OGP.Admin.Card("my_addon", { title = "Mine", build = function(ui, data) return ui.Label{ data } end })   a card of the dashboard that the
 --     server fills (OGP.Admin.AddCard) with the answer under data.cards.my_addon.
 
@@ -103,6 +107,20 @@ function Admin.Section(id, def)
 end
 function Admin.PlayerPage(id, def) Admin._pages[id] = def end
 function Admin.Card(id, def) Admin._cards[id] = def end
+
+Admin._fields = Admin._fields or {}
+function Admin.PlayerField(id, def)
+    def = def or {}
+    Admin._fields[id] = { id = id, title = def.title or id, order = def.order or 50, column = def.column, summary = def.summary }
+end
+
+-- The fields addons declared, in order.
+function Admin.PlayerFields()
+    local list = {}
+    for _, field in pairs(Admin._fields) do list[#list + 1] = field end
+    table.sort(list, function(a, b) if a.order ~= b.order then return a.order < b.order end return a.id < b.id end)
+    return list
+end
 
 local function listed()
     local out = {}

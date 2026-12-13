@@ -47,9 +47,9 @@ function Admin.MayOpen(ply) return Permissions.Has(ply, "ogp_admin.open") end
 -- What the window may offer this player --------------------------------------------------------------------------------------------
 
 for name, permission in pairs({
-    ranks = "ogp_core.ranks", config = "ogp_core.config", jobs = "ogp_core.jobs", database = "ogp_core.database",
-    logs = "ogp_core.logs", world = "ogp_core.world", rules = "ogp_core.rules", server = "ogp_core.server", economy = "ogp_core.economy",
-    players = "ogp_core.players", assign = "ogp_core.jobs.assign", tickets = "ogp_core.tickets", spam = "ogp_core.spam",
+    ranks = "ogp_core.ranks", config = "ogp_core.config", database = "ogp_core.database",
+    logs = "ogp_core.logs", world = "ogp_core.world", rules = "ogp_core.rules", server = "ogp_core.server",
+    players = "ogp_core.players", tickets = "ogp_core.tickets", spam = "ogp_core.spam",
     moderation = "ogp_core.mod.view", kick = "ogp_core.mod.kick", ban = "ogp_core.mod.ban", unban = "ogp_core.mod.unban",
     warn = "ogp_core.mod.warn", mute = "ogp_core.mod.mute", announce = "ogp_core.announce",
 }) do Admin.AddCapability(name, permission) end
@@ -119,7 +119,7 @@ end
 -- Which event tells which topic: what the sections display is asked again when its topic is told.
 for hookName, topics in pairs({
     ["OGP.RanksChanged"] = { "ranks", "players" }, ["OGP.RankChanged"] = { "ranks", "players" }, ["OGP.OwnPermissionsChanged"] = { "players" },
-    ["OGP.JobEdited"] = { "jobs" }, ["OGP.ConfigChanged"] = { "config", "rules" }, ["OGP.RulesChanged"] = { "rules" },
+    ["OGP.ConfigChanged"] = { "config", "rules" }, ["OGP.RulesChanged"] = { "rules" },
     ["PlayerInitialSpawn"] = { "players" }, ["PlayerDisconnected"] = { "players" },
     ["OGP.Banned"] = { "moderation", "players" }, ["OGP.Unbanned"] = { "moderation", "players" }, ["OGP.Warned"] = { "moderation", "players" },
     ["OGP.Kicked"] = { "moderation" }, ["OGP.TicketOpened"] = { "tickets" }, ["OGP.TicketReplied"] = { "tickets" }, ["OGP.TicketClosed"] = { "tickets" },

@@ -1,4 +1,4 @@
--- Ranks and rights, jobs and economy, and the settings of the addons (a page of the Server section).
+-- Ranks and rights, and the settings of the addons (a page of the Server section).
 
 local Admin = OGP.Admin
 
@@ -85,66 +85,6 @@ end
 
 Admin.Section("ranks", { title = "Ranks and rights", order = 60, can = "ranks", build = function(ui, view)
     return ui.Tabs{ ui.Tab{ "Ranks", ranksPage(ui, view) }, ui.Tab{ "Permissions", permissionsPage(ui, view) } }
-end })
-
--- Jobs and economy ------------------------------------------------------------------------------------------------------------------------
-
-local function joinList(list) return table.concat(list or {}, ", ") end
-local function splitList(text)
-    local out = {}
-    for item in string.gmatch(text or "", "[^,%s]+") do out[#out + 1] = item end
-    return out
-end
-
-local function jobsPage(ui, view)
-    local s = ui.State({ rows = {} })
-    local function load() view.Query("jobs.list", {}, function(d) s.rows:Set(d.rows or {}) end) end
-    view.Watch({ "jobs" }, load)
-    load()
-    local act = view.Act
-    local create = ui.State({ id = "", name = "" })
-    return ui.Scroll{ ui.List{ gap = 6, padding = 6, watch = { s.rows }, items = function()
-        local out = { ui.HBox{ gap = 6,
-            ui.Label{ "New job", size = { 130, 24 } }, ui.Input{ bind = create.id, grow = 1 }, ui.Input{ bind = create.name, grow = 1 },
-            ui.Button{ "Create", style = "accent", on_click = function() act("job.create", { id = create.id:Get(), def = { name = create.name:Get() } }) end } } }
-        for _, job in ipairs(s.rows:Get()) do
-            local id = job.id
-            local function set(key, value) act("job.set", { id = id, changes = { [key] = value } }) end
-            local num = function(key) return function(v) set(key, tonumber(v) or v) end end
-            local body = {
-                Admin.Field(ui, "Name", job.name, function(v) set("name", v) end),
-                Admin.Field(ui, "Description", job.description, function(v) set("description", v) end),
-                Admin.Field(ui, "Salary", job.salary, num("salary")),
-                Admin.Field(ui, "Max players", job.max, num("max")),
-                Admin.Field(ui, "Category", job.category, function(v) set("category", v) end),
-                Admin.Field(ui, "Order", job.order, num("order")),
-                Admin.Field(ui, "Models", joinList(job.models), function(v) set("models", splitList(v)) end),
-                Admin.Field(ui, "Weapons", joinList(job.weapons), function(v) set("weapons", splitList(v)) end),
-                Admin.Field(ui, "Requires", job.requires or "", function(v) set("requires", v ~= "" and v or nil) end),
-            }
-            local c = job.color or {}
-            body[#body + 1] = Admin.Field(ui, "Color (r g b)", (c.r or 255) .. " " .. (c.g or 255) .. " " .. (c.b or 255), function(v)
-                local r, g, b = string.match(v, "(%d+)%D+(%d+)%D+(%d+)")
-                if r then set("color", { r = tonumber(r), g = tonumber(g), b = tonumber(b) }) end
-            end)
-            local def = ui.State({ v = job.default == true })
-            body[#body + 1] = ui.Checkbox{ "New players get this job", bind = def.v, on_change = function(v) set("default", v) end }
-            if job.fromData then
-                body[#body + 1] = ui.Button{ "Delete this job", style = "danger", on_click = function()
-                    OGP.UI.Dialog.Confirm{ title = "Delete the job?", text = (job.count or 0) .. " player(s) have it now.", yes = "Delete", danger = true,
-                        on_yes = function() act("job.delete", { id = id }) end }
-                end }
-            else
-                body[#body + 1] = ui.Button{ "Back to the addon's values", on_click = function() act("job.reset", { id = id }) end }
-            end
-            out[#out + 1] = ui.Collapsible{ job.name .. "  (" .. id .. (job.fromData and "" or ", from an addon") .. ", " .. (job.count or 0) .. " here)", ui.VBox{ gap = 4, padding = 4, body } }
-        end
-        return out
-    end } }
-end
-
-Admin.Section("jobs", { title = "Jobs and economy", order = 65, can = "jobs", build = function(ui, view)
-    return ui.Tabs{ ui.Tab{ "Jobs and salaries", jobsPage(ui, view) } }
 end })
 
 -- Settings -------------------------------------------------------------------------------------------------------------------------------
